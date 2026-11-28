@@ -112,12 +112,15 @@ if [ -z "$CLIENT_ID" ]; then
   CLIENT_ID=$(az ad app create --display-name "github-$APP-deploy" --query appId -o tsv)
 fi
 az ad sp show --id "$CLIENT_ID" -o none 2>/dev/null || az ad sp create --id "$CLIENT_ID" -o none
-if ! az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='github-main']" -o tsv | grep -q .; then
-  cat > "$TMP/fic.json" <<JSON
-{"name":"github-main","issuer":"https://token.actions.githubusercontent.com","subject":"repo:$GITHUB_REPO:ref:refs/heads/main","audiences":["api://AzureADTokenExchange"]}
-JSON
-  az ad app federated-credential create --id "$CLIENT_ID" --parameters "$TMP/fic.json" -o none
-fi
+# GitHub stellt OIDC-Subjects im klassischen Format oder mit Konto-/Repo-IDs aus (owner@id/repo@id); beide zulassen.
+IDS=$(gh api "repos/$GITHUB_REPO" --jq '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"')
+for pair in "github-main repo:$GITHUB_REPO:ref:refs/heads/main" "github-main-ids repo:$IDS:ref:refs/heads/main"; do
+  name=${pair%% *}; subject=${pair#* }
+  if ! az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='$name']" -o tsv | grep -q .; then
+    printf '{"name":"%s","issuer":"https://token.actions.githubusercontent.com","subject":"%s","audiences":["api://AzureADTokenExchange"]}' "$name" "$subject" > "$TMP/fic.json"
+    az ad app federated-credential create --id "$CLIENT_ID" --parameters "$TMP/fic.json" -o none
+  fi
+done
 # Nur diese eine Container App darf aus GitHub geändert werden.
 az role assignment create --assignee "$CLIENT_ID" --role Contributor --scope "$APP_ID" -o none 2>/dev/null || true
 
