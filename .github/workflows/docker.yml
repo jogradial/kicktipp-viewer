@@ -1,5 +1,6 @@
-# Baut das Container-Image (amd64 + arm64) und veröffentlicht es auf ghcr.io.
-# main -> :main, Tag v1.2.3 -> :1.2.3, :1.2, :latest; Pull Requests werden nur gebaut.
+# Testet, baut das Container-Image (amd64 + arm64) und veröffentlicht es auf ghcr.io.
+# main -> :main und :sha-<commit>, Tag v1.2.3 -> :1.2.3, :1.2; Pull Requests werden nur getestet und gebaut.
+# Deployment nach Azure Container Apps nur, wenn die Repo-Variablen AZURE_* gesetzt sind (siehe infra/azure-setup.sh).
 name: Docker
 
 on:
@@ -7,14 +8,27 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -31,6 +45,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=ref,event=branch
+            type=sha,format=long
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
       - uses: docker/build-push-action@v6
@@ -42,3 +57,26 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: deploy
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Container App aktualisieren
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          az containerapp update -n "${{ vars.AZURE_CONTAINERAPP }}" -g "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --image "ghcr.io/${{ github.repository }}:sha-${{ github.sha }}" -o none
+          url=$(az containerapp show -n "${{ vars.AZURE_CONTAINERAPP }}" -g "${{ vars.AZURE_RESOURCE_GROUP }}" --query properties.configuration.ingress.fqdn -o tsv)
+          for i in $(seq 1 30); do curl -fsS "https://$url/healthz" && exit 0; sleep 10; done
+          echo "Health check fehlgeschlagen: https://$url/healthz"; exit 1

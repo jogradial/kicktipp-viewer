@@ -230,8 +230,8 @@ dialog.news::backdrop{background:rgba(8,20,14,.55);backdrop-filter:blur(2px)}
 <main id="view" class="wrap"></main>
 
 <script src="vendor/chart.umd.min.js"></script>
-<script>
-const sign = ([h, a]) => Math.sign(h - a);
+<script type="module">
+import { sign, category as cat, scoreTip, buildStandings } from './model.mjs';
 const $ = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
 // Tabelle, die mobil als gestapelte Einträge erscheint: Spaltenkopf wird zum Zellen-Label
 const stack = t => {
@@ -328,9 +328,6 @@ function lineChart({ labels, series, ref, yTitle, reverse, min, max, fmt = v => 
 
 let D, byMatch, byPlayer, tipOf, finished, days, playedDays, botTips, hasOdds, PTS;
 
-// Kategorie eines Tipps: exakt, richtige Tordifferenz (außer Remis), richtige Tendenz, daneben; null ohne Ergebnis
-const cat = (tip, res) => !res ? null : tip[0] === res[0] && tip[1] === res[1] ? 'exact' : sign(tip) !== sign(res) ? 'miss'
-  : sign(tip) && tip[0] - tip[1] === res[0] - res[1] ? 'diff' : 'tend';
 // Punkte je Kategorie aus der Runde ablesen (häufigster Wert), sonst Kicktipp-Standard 4/3/2/0
 function pointsTable() {
   const seen = {};
@@ -338,11 +335,19 @@ function pointsTable() {
   const mode = (c, def) => seen[c] ? +Object.entries(seen[c]).sort((a, b) => b[1] - a[1])[0][0] : def;
   return { exact: mode('exact', 4), diff: mode('diff', 3), tend: mode('tend', 2), miss: mode('miss', 0) };
 }
-const pointsFor = (tip, res) => PTS[cat(tip, res)];
+const pointsFor = (tip, res) => D.scoring ? scoreTip(tip, res, D.scoring) : PTS[cat(tip, res)];
+const pointsLabel = c => {
+  if (D.scoring?.type === 'goal-deduction') return c === 'exact' ? `${D.scoring.maximum} Pkt` : c === 'miss' ? '0 Pkt' : 'variable Punkte';
+  return D.scoring ? 'Punkte laut Kicktipp' : `${PTS[c]} Pkt`;
+};
+const scoringNote = () => D.scoring?.type === 'goal-deduction'
+  ? `Spielwertung: ${D.scoring.maximum} Punkte bei exaktem Ergebnis. Bei richtiger Tendenz: ${D.scoring.deduction} Punkt(e) Abzug je falsch getipptem Heim- oder Gasttor, mindestens ${D.scoring.minimum} Punkte. Falsche Tendenz: 0 Punkte.`
+  : 'Die Spielpunkte werden direkt aus Kicktipp übernommen; Trefferkategorien beschreiben das Tippverhalten.';
 // Quotenbot als Referenz (kein Spieler, zählt nirgends mit): tippt den Favoriten mit 2:1, 1:1 bzw. 1:2
 const BOT = 'Quotenbot';
 function quotenbot() {
   const tips = new Map();
+  if (D.scoring && D.scoring.type !== 'goal-deduction') return tips;
   for (const m of D.matches) {
     if (!m.odds) continue;
     const { h, d, a } = m.odds, min = Math.min(h, d, a);
@@ -367,24 +372,7 @@ function prepare(d) {
 }
 
 // Punkte je Spieler und Spieltag, kumuliert, Tagessiege, Rang (bei Punktgleichheit entscheiden die Tagessiege)
-function standings() {
-  const per = new Map(D.players.map(p => [p.id, playedDays.map(() => 0)]));
-  for (const t of D.tips) {
-    const m = byMatch.get(t.match), i = playedDays.indexOf(m.matchday);
-    if (i >= 0 && t.points) per.get(t.player)[i] += t.points;
-  }
-  const sum = a => a.reduce((acc, v, i) => (acc.push((acc[i - 1] || 0) + v), acc), []);
-  const cum = new Map([...per].map(([id, a]) => [id, sum(a)]));
-  // Tagessieg: höchste Punktzahl des Spieltags (> 0), bei Gleichstand zählen alle
-  const top = playedDays.map((_, i) => Math.max(...[...per.values()].map(a => a[i])));
-  const wins = new Map([...per].map(([id, a]) => [id, sum(a.map((v, i) => +(v > 0 && v === top[i])))]));
-  // Vergleich nach Spieltag i (Standard: aktueller Stand): Punkte, dann Tagessiege
-  const cmp = (i = -1) => (a, b) => (cum.get(b.id).at(i) ?? 0) - (cum.get(a.id).at(i) ?? 0) || (wins.get(b.id).at(i) ?? 0) - (wins.get(a.id).at(i) ?? 0);
-  const order = i => [...D.players].sort(cmp(i));
-  const rank = new Map(D.players.map(p => [p.id, []]));
-  playedDays.forEach((_, i) => order(i).forEach((p, r) => rank.get(p.id).push(r + 1)));
-  return { per, cum, wins, rank, cmp, order };
-}
+function standings() { return buildStandings(D); }
 
 // News zum Spieltag d: Meldungen mit Relevanz (score), wichtigste zuerst
 function news(d, sc) {
@@ -402,7 +390,8 @@ function news(d, sc) {
   const done = ms.length === D.matches.filter(m => m.matchday === d).length;
   const pts = id => sc.per.get(id)[i], rk = id => sc.rank.get(id)[i], rkPrev = id => sc.rank.get(id)[i - 1];
   const cumAt = (id, j) => sc.cum.get(id)[j];
-  const at = (r, j = i) => P.find(id => sc.rank.get(id)[j] === r);
+  // Position in der sortierten Tabelle; Ränge können bei Gleichstand geteilt sein
+  const at = (r, j = i) => sc.order(j)[r - 1].id;
   const res = m => m.result.join(':');
   const outcome = m => [`den Auswärtssieg von ${m.away}`, 'das Remis', `den Heimsieg von ${m.home}`][sign(m.result) + 1];
   const believer = m => ['an ' + m.away, 'an das Remis', 'an ' + m.home][sign(m.result) + 1];
@@ -457,11 +446,14 @@ function news(d, sc) {
       `Mit ${pld(pts(up.id))} am Spieltag geht es für ${b(up.id)} von Platz ${rkPrev(up.id)} auf ${rk(up.id)}.`);
     if (dn.dv <= -2) add(36 - 4 * dn.dv, 'Tabelle', '📉', pick([`${n(dn.id)} rutscht ab`, `Absturz: ${n(dn.id)} verliert ${-dn.dv} Plätze`]),
       `Nur ${pl(pts(dn.id))} – ${b(dn.id)} fällt von Platz ${rkPrev(dn.id)} auf ${rk(dn.id)}.`, 'red');
-    const last = at(N), prevLast = at(N, i - 1);
-    if (last !== prevLast) add(42, 'Tabelle', '🏮', `${n(last)} übernimmt die Rote Laterne`, `${b(prevLast)} gibt den letzten Platz ab und ist jetzt ${rk(prevLast)}.`, 'red');
-    else {
-      let k = 0; for (let j = i; j >= 0 && sc.rank.get(last)[j] === N; j--) k++;
-      if (k >= 3) add(22, 'Tabelle', '🏮', `${n(last)} seit ${k} Spieltagen Letzter`, `Die Rote Laterne bleibt bei ${b(last)}, Rückstand auf Platz ${N - 1}: ${pl(cumAt(at(N - 1), i) - cumAt(last, i))}.`, 'red');
+    // Gleichstand teilt Plätze (wie Kicktipp): Rote Laterne nur bei einem einzelnen Letzten
+    const lasts = j => { const w = Math.max(...P.map(id => sc.rank.get(id)[j])); return P.filter(id => sc.rank.get(id)[j] === w); };
+    const [last, ...tiedLast] = lasts(i), prev = lasts(i - 1);
+    if (!tiedLast.length && prev.length === 1 && prev[0] !== last) add(42, 'Tabelle', '🏮', `${n(last)} übernimmt die Rote Laterne`, `${b(prev[0])} gibt den letzten Platz ab und ist jetzt ${rk(prev[0])}.`, 'red');
+    else if (!tiedLast.length) {
+      let k = 0; for (let j = i; j >= 0 && lasts(j).length === 1 && lasts(j)[0] === last; j--) k++;
+      const gap = Math.min(...P.filter(id => id !== last).map(id => cumAt(id, i))) - cumAt(last, i);
+      if (k >= 3) add(22, 'Tabelle', '🏮', `${n(last)} seit ${k} Spieltagen Letzter`, `Die Rote Laterne bleibt bei ${b(last)}, Rückstand auf den Vorletzten: ${pl(gap)}.`, 'red');
     }
   }
 
@@ -639,6 +631,7 @@ const views = {
         : lineChart({ labels: playedDays.map(d => d + '.'), series: series(cum), ref: ref(botCum), yTitle: 'Punkte', fmt: v => v + ' Pkt' }));
     };
     mode.onchange = draw; draw();
+    if (D.bonus?.questions.length) card.append($('p', 'note', 'Gesamtpunkte inklusive Bonus laut Kicktipp je Spieltag. Der Bonusstand ist keine rekonstruierte Vergabezeit; Bonus zählt nicht als Spieltagssieg.'));
     if (hasOdds) card.append($('p', 'note', `Gestrichelt: ${BOT} als Referenz (tippt immer den Quotenfavoriten, zählt nicht zur Wertung). Sein Platz ist der, den er hätte, ohne die Plätze der Spieler zu verschieben.`));
     return root;
   },
@@ -650,15 +643,15 @@ const views = {
   },
 
   'Spieltagspunkte'() {
-    const { per, cum, wins, order } = standings();
+    const { per, cum, wins, order, bonus } = standings();
     const card = $('div', 'card', '<h2>Punkte pro Spieltag</h2>');
     const t = $('table');
-    t.innerHTML = '<tr><th>Spieler</th>' + playedDays.map(d => `<th>${d}</th>`).join('') + '<th>Σ</th><th title="Spieltagssiege, entscheiden bei Punktgleichheit">Siege</th></tr>';
+    t.innerHTML = '<tr><th>Spieler</th>' + playedDays.map(d => `<th>${d}</th>`).join('') + '<th>Bonus</th><th>Gesamt</th><th title="Anteilige Spieltagssiege, entscheiden bei Punktgleichheit">Siege</th></tr>';
     const max = Math.max(...[...per.values()].flat());
-    const row = (name, days, total, w) => {
+    const row = (name, days, total, w, b = 0) => {
       const tr = $('tr', null, `<td>${name}</td>`);
       days.forEach(v => { const td = $('td', null, v); td.style.backgroundColor = `color-mix(in srgb, var(--accent) ${Math.round(v / max * 85)}%, transparent)`; tr.append(td); });
-      tr.append($('td', null, `<b>${total}</b>`), $('td', null, w)); return tr;
+      tr.append($('td', null, b), $('td', null, `<b>${total ?? 0}</b>`), $('td', null, typeof w === 'number' ? w.toFixed(2).replace('.', ',') : w)); return tr;
     };
     // Quotenbot nach Punkten einsortieren (bei Gleichstand hinter den Spielern)
     const botDays = playedDays.map(d => finished.filter(m => m.matchday === d).reduce((s, m) => s + (botTips.get(m.id)?.points || 0), 0));
@@ -668,10 +661,11 @@ const views = {
     if (!hasOdds) botDone = true;
     order().forEach(p => {
       if (!botDone && botTotal > cum.get(p.id).at(-1)) addBot();
-      t.append(row(p.name, per.get(p.id), cum.get(p.id).at(-1), wins.get(p.id).at(-1)));
+      t.append(row(p.name, per.get(p.id), cum.get(p.id).at(-1), wins.get(p.id).at(-1) ?? 0, bonus.get(p.id)));
     });
     if (!botDone) addBot();
     card.append(t);
+    card.append($('p', 'note', 'Gesamt = Spielpunkte + Bonus. Geteilte Tagessiege zählen anteilig (z. B. 0,50 bei zwei Siegern). Bonus zählt nicht als Tagessieg.'));
     if (hasOdds) card.append($('p', 'note', `${BOT} (Referenz, zählt nicht zur Wertung): tippt immer den Quotenfavoriten – Heimsieg 2:1, Remis 1:1, Auswärtssieg 1:2. Spiele ohne Quote tippt er nicht.`));
     return card;
   },
@@ -700,6 +694,38 @@ const views = {
     sel.onchange = draw; draw(); return root;
   },
 
+  'Bonus'() {
+    const root = $('div'), questions = D.bonus?.questions ?? [];
+    if (!questions.length) return $('div', 'card', '<h2>Bonus</h2><p class="note">Keine Bonusfragen in dieser Runde.</p>');
+    const sel = $('select');
+    sel.setAttribute('aria-label', 'Bonusfrage');
+    questions.forEach(q => sel.append(new Option(q.question, q.id)));
+    const card = $('div', 'card');
+    root.append(sel, card);
+    const draw = () => {
+      const q = questions.find(q => q.id === sel.value), h = $('h2'), result = $('p', 'note'), t = $('table');
+      h.textContent = q.question;
+      result.textContent = 'Ergebnis: ' + q.results.map(r => r ?? 'noch offen').join(' · ');
+      const head = $('tr');
+      ['Spieler', 'Sichtbare Antworten', 'Bonuspunkte'].forEach(label => { const th = $('th'); th.textContent = label; head.append(th); });
+      t.append(head);
+      standings().order().forEach(p => {
+        const tips = (D.bonus.tips ?? []).filter(t => t.player === p.id && t.question === q.id).sort((a, b) => a.slot - b.slot);
+        const row = $('tr');
+        const points = tips.reduce((s, t) => s + (t.points ?? 0), 0);
+        const values = [p.name, tips.length ? tips.map(t => t.answer).join(' · ') : 'keine sichtbaren Antworten',
+          tips.some(t => t.points != null) ? String(points) + (tips.some(t => t.points == null) ? ' (teilweise offen)' : '') : '–'];
+        values.forEach(value => { const td = $('td'); td.textContent = value; row.append(td); });
+        t.append(row);
+      });
+      const note = $('p', 'note');
+      note.textContent = (D.scoring?.bonusPerAnswer != null ? `${D.scoring.bonusPerAnswer} Punkte pro richtiger Antwort. ` : '') +
+        'Antworten werden so angezeigt, wie Kicktipp sie veröffentlicht (ggf. Teamkürzel). Offene, verborgene oder fehlende Antworten zählen nicht als falsche Tipps. Bonus zählt zur Gesamtwertung, nicht zu Spielstatistiken oder Tagessiegen.';
+      card.replaceChildren(h, result, t, note);
+    };
+    sel.onchange = draw; draw(); return root;
+  },
+
   'Statistik'() {
     const rows = D.players.map(p => {
       const ts = D.tips.filter(t => t.player === p.id && byMatch.get(t.match).result);
@@ -720,9 +746,9 @@ const views = {
     const pc = v => Math.round(v * 100) + ' %';
     const card = $('div', 'card', '<h2>Tippverhalten</h2>');
     const t = $('table');
-    t.innerHTML = '<tr><th>Spieler</th><th>Tipps</th><th>Punkte</th><th>Ø Pkt/Tipp</th><th>Exakt (4)</th><th>Differenz (3)</th><th>Tendenz ges.</th><th>Ø Tore</th><th>Remis getippt</th><th>Gegen Mehrheit</th></tr>' +
+    t.innerHTML = `<tr><th>Spieler</th><th>Tipps</th><th>Spielpunkte</th><th>Ø Pkt/Tipp</th><th>Exakt (${pointsLabel('exact')})</th><th>Tordifferenz (ohne Remis)</th><th>Tendenz ges.</th><th>Ø Tore</th><th>Remis getippt</th><th>Gegen Mehrheit</th></tr>` +
       rows.map(r => `<tr><td>${r.name}</td><td>${r.n}</td><td>${r.points}</td><td>${r.ppt.toFixed(2)}</td><td>${pc(r.exact)}</td><td>${pc(r.diff)}</td><td>${pc(r.tend)}</td><td>${r.goals.toFixed(2)}</td><td>${pc(r.draws)}</td><td>${pc(r.contra)}</td></tr>`).join('');
-    card.append(t, $('p', 'note', '„Gegen Mehrheit“: Anteil der Tipps, deren Tendenz (Heim/Remis/Gast) nicht die meistgetippte der Runde war.'));
+    card.append(t, $('p', 'note', scoringNote() + ' Bonusantworten sind nicht in diesen Spielstatistiken enthalten. „Gegen Mehrheit“: Anteil der Tipps, deren Tendenz (Heim/Remis/Gast) nicht die meistgetippte der Runde war.'));
     return card;
   },
 
@@ -772,7 +798,7 @@ const views = {
 
       const kpis = $('div', 'kpis');
       kpis.innerHTML = [
-        [pos + '.', `Platz · ${tot(id)} Punkte`],
+        [pos + '.', `Platz · ${tot(id)} Gesamtpunkte (davon ${sc.bonus.get(id)} Bonus)`],
         [dec(s.ppt), `Ø Punkte pro Tipp (Runde: ${dec(avgPpt)})`],
         [r.filter(x => x.t.cat === 'exact').length, 'Volltreffer (exaktes Ergebnis)'],
         [pc(s.tend), 'richtige Tendenz'],
@@ -798,7 +824,7 @@ const views = {
       const rankOf = k => 1 + active.filter(p => all.get(p.id)[k] > s[k]).length;
       const avgOf = k => { const v = active.map(p => all.get(p.id)[k]).filter(v => v != null); return v.reduce((a, b) => a + b, 0) / (v.length || 1); };
       const rows = [
-        ['Ø Punkte pro Tipp', 'ppt', dec], [`Exakt (${PTS.exact} Pkt)`, 'exact', pc], [`Differenz (${PTS.diff} Pkt)`, 'diff', pc], ['Richtige Tendenz', 'tend', pc],
+        ['Ø Punkte pro Tipp', 'ppt', dec], [`Exakt (${pointsLabel('exact')})`, 'exact', pc], ['Tordifferenz (ohne Remis)', 'diff', pc], ['Richtige Tendenz', 'tend', pc],
         ['Heimsieg getippt', 'home', pc, actual.home], ['Remis getippt', 'draw', pc, actual.draw], ['Auswärtssieg getippt', 'away', pc, actual.away],
         ['Ø Tore getippt', 'goals', dec, actual.goals], ['Gegen die Mehrheit', 'contra', pc]
       ];
@@ -806,14 +832,14 @@ const views = {
       const vcard = $('div', 'card', '<h2>Im Vergleich zur Runde</h2>'), vt = $('table');
       vt.innerHTML = `<tr><th>Kennzahl</th><th>${byPlayer.get(id).name}</th><th>Ø Runde</th><th>Tatsächlich</th><th>Rang</th></tr>` +
         rows.map(([l, k, f, act]) => `<tr><td>${l}</td><td><b>${f(s[k])}</b></td><td>${f(avgOf(k))}</td><td>${act != null ? f(act) : ''}</td><td>${rankOf(k)}.</td></tr>`).join('');
-      vcard.append(stack(vt), $('p', 'note', `„Tatsächlich“: Anteil bzw. Schnitt der gespielten Spiele. Rang unter ${active.length} Spielern, 1 = höchster Wert.`));
+      vcard.append(stack(vt), $('p', 'note', scoringNote() + ` Bonus ist nur in den Gesamtpunkten enthalten, nicht in Trefferquoten oder Ø Punkten pro Spieltipp. „Tatsächlich“: Anteil bzw. Schnitt der gespielten Spiele. Rang unter ${active.length} Spielern, 1 = höchster Wert.`));
 
       // Punkteverteilung
-      const dcard = $('div', 'card', '<h2>Punkteverteilung</h2>');
+      const dcard = $('div', 'card', '<h2>Trefferkategorien</h2>');
       const cnt = ['exact', 'diff', 'tend', 'miss'].map(c => [c, r.filter(x => x.t.cat === c).length]);
       const lab = { exact: 'Exakt', diff: 'Differenz', tend: 'Tendenz', miss: 'Daneben' };
       dcard.append($('div', 'dist', cnt.filter(([, n]) => n).map(([c, n]) => `<span class="${pcls(c)}" style="flex:${n}" title="${lab[c]}: ${n}">${n}</span>`).join('')),
-        $('div', 'legend', cnt.map(([c, n]) => `<span><i class="${pcls(c)}"></i>${lab[c]} (${PTS[c]} Pkt): ${n} · ${pc(n / (s.n || 1))}</span>`).join('')));
+        $('div', 'legend', cnt.map(([c, n]) => `<span><i class="${pcls(c)}"></i>${lab[c]} (${pointsLabel(c)}): ${n} · ${pc(n / (s.n || 1))}</span>`).join('')));
 
       // Lieblingsergebnisse
       const fav = {}; r.forEach(x => { const k = x.t.tip.join(':'); (fav[k] ||= { n: 0, hit: 0 }).n++; if (x.t.cat === 'exact') fav[k].hit++; });
@@ -1171,7 +1197,7 @@ async function main() {
     view.replaceChildren(views[name]()); location.hash = name;
     if (scrollY > header.offsetHeight - nav.offsetHeight) scrollTo(0, header.offsetHeight - nav.offsetHeight);
   };
-  const names = Object.keys(views).filter(n => hasOdds || !['Wettgewinn', 'Quoten'].includes(n));
+  const names = Object.keys(views).filter(n => (hasOdds || !['Wettgewinn', 'Quoten'].includes(n)) && (n !== 'Bonus' || D.bonus?.questions.length));
   names.forEach(n => { const b = $('button', null, n); b.role = 'tab'; b.onclick = () => show(n); nav.append(b); });
   const hash = decodeURIComponent(location.hash.slice(1));
   show(names.includes(hash) ? hash : 'Verlauf');

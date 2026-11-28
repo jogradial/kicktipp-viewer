@@ -19,6 +19,7 @@ No database, no build step, no npm dependencies. The page itself is in German, j
 - **Verlauf**: standings and points over the season, per player
 - **News**: a generated "Tipp-Rundschau" for every matchday (also shown as a pop-up on each visit)
 - **Spieltagspunkte / Spieltag**: points per matchday, everybody's tips per match
+- **Bonus**: public bonus questions, answers, results and points, included in overall standings but not match statistics or matchday wins
 - **Statistik / Spielerprofil**: hit rates, favourite results, contrarian tips, points per team, …
 - **Awards**: from "Volltreffer-König" to "Durststrecke", with changes since the last matchday highlighted
 - **Wettgewinn**: profit/loss if everybody had bet €1 on the outcome of each tip
@@ -56,6 +57,7 @@ docker run -d --name kicktipp -p 8080:8080 -v kicktipp-data:/data \
 | `KICKTIPP_EMAIL`, `KICKTIPP_PASSWORD` | no | Login of a league member, only needed for the betting odds |
 | `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` | no | Password-protect the page (empty = no protection) |
 | `PORT` | no | Port inside the container (default `8080`) |
+| `HOST` | no | Bind address (default `0.0.0.0`); use `127.0.0.1` for local Node runs, not inside Docker |
 | `ODDS_HOUR` | no | Hour (Berlin time) of the daily full update (default `6`) |
 | `DEMO` | no | `true` serves the demo data instead of your league |
 
@@ -70,6 +72,20 @@ matchdays, so `odds.json` can't be fetched again.
 - **Daily from `ODDS_HOUR`:** full update. Odds of matches that have kicked off are frozen at their last value.
 
 Logs go to stdout (`docker logs kicktipp`). Health check: `GET /healthz`.
+
+### Azure Container Apps (with CI/CD)
+
+`infra/azure-setup.sh` creates a cost-optimized setup (one 0.25 vCPU / 0.5 GiB replica, no Log Analytics, a 1 GiB
+Azure Files share for `/data`, Basic Auth) and connects GitHub Actions via OIDC. After that, every push to `main` runs
+the tests, publishes `ghcr.io/<owner>/kicktipp-viewer:sha-<commit>` and rolls it out. Make the GHCR package public (or
+add registry credentials to the app) so Azure can pull it. `infra/azure-domain.sh` adds a custom domain with a free
+managed certificate.
+
+```bash
+KICKTIPP_SLUG=my-league GITHUB_REPO=me/kicktipp-viewer infra/azure-setup.sh
+DOMAIN=tipps.example.de infra/azure-domain.sh          # prints the DNS records
+DOMAIN=tipps.example.de infra/azure-domain.sh --bind   # after DNS is set
+```
 
 ### Exposing it to the internet
 
@@ -88,9 +104,16 @@ node export/export.mjs      # matches, results and tips only, no login
 npm run serve               # serve the page without updating: http://localhost:8080
 npm start                   # serve + update, like the container
 npm run demo                # serve the demo data
+npm test                    # synthetic parser/scoring regression tests, no network
+npm run validate            # compare imported goal-deduction round with fresh Kicktipp standings
 ```
 
 Data goes to `data/` (or `DATA_DIR`).
+
+For a localhost-only demo without Docker: `HOST=127.0.0.1 npm run demo`.
+For your league, create `.env` from `.env.example`, set `KICKTIPP_SLUG` and
+`HOST=127.0.0.1`, then run `node --env-file=.env server.mjs`. Node loads the
+configuration explicitly with `--env-file`; the npm scripts do not load `.env`.
 
 | Path | Purpose |
 |---|---|
@@ -99,6 +122,8 @@ Data goes to `data/` (or `DATA_DIR`).
 | `server.mjs` | Static file server, optional Basic Auth, update scheduler (container entry point) |
 | `auto-update.mjs` | Decides whether an update is needed and runs it |
 | `export/export.mjs` | Scrapes the public tip overview → `data.json` (no login) |
+| `export/parse.mjs` | Parses matchdays, bonus questions, official standings and scoring rules |
+| `public/model.mjs` | Shared scoring and standings calculations for the page and tests |
 | `export/fetch-odds.mjs` | Logs in and scrapes the odds of all matchdays → `odds.json` |
 | `export/odds-snippet.js` | Alternative: paste into the browser console on the tip submission page to download `odds.json` |
 | `demo/generate.mjs` | Generates the made-up demo data |
@@ -108,10 +133,9 @@ times are Berlin local time.
 
 ## Limitations
 
-- Tested with regular leagues that have matchdays (e.g. Bundesliga). Tournaments, bonus questions and special scoring
-  modes may not be parsed correctly.
-- Points per category (exact / goal difference / tendency) are read from your league's tips; the standard 4/3/2 is
-  used until there is data.
+- Tested with regular leagues that have matchdays (e.g. Bundesliga), including separate bonus questions. Tournaments, questions embedded in regular matchdays, team standings and other scoring modes may not be parsed correctly.
+- Match points come directly from Kicktipp. Goal-deduction scoring (maximum minus the error in home and away goals, with a minimum for the correct tendency) is read from the league's rules and used for the reference bot. Unsupported rules do not generate a reference bot. Legacy/demo data without rules retains category-based scoring.
+- Standings include bonus totals and fractional matchday wins reported by Kicktipp for each matchday. Bonus snapshots are not a reconstruction of award dates; Kicktipp may apply the current bonus balance to historical views.
 - Odds are the value at the last fetch before kick-off, not necessarily the closing odds.
 
 ## Disclaimer

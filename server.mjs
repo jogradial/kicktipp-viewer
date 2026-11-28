@@ -12,12 +12,13 @@ import { fileURLToPath } from 'node:url';
 import { DATA_FILE, slug } from './export/config.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
+const HOST = process.env.HOST ?? '0.0.0.0';
 const ODDS_HOUR = Number(process.env.ODDS_HOUR ?? 6);
 const CHECK_MINUTES = 15;
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
 const DEMO = ['1', 'true'].includes(process.env.DEMO);
 const DATA = DEMO ? fileURLToPath(new URL('./demo/data.json', import.meta.url)) : DATA_FILE;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8' };
 const log = msg => console.error(`${new Date().toISOString()} ${msg}`);
 
 // Optionale Basic Auth (sonst z. B. im vorgeschalteten Reverse Proxy)
@@ -48,7 +49,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(e.code === 'ENOENT' || e.code === 'EISDIR' ? 404 : 500).end();
   }
 });
-server.listen(PORT, () => log(`Kicktipp Viewer läuft auf Port ${PORT}${DEMO ? ' (Demo-Daten)' : ''}`));
+server.listen(PORT, HOST, () => log(`Kicktipp Viewer läuft auf ${HOST}:${PORT}${DEMO ? ' (Demo-Daten)' : ''}`));
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => server.close(() => process.exit(0)));
 
 // Aktualisierung: auto-update.mjs als Kindprozess, nie zwei gleichzeitig

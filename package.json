@@ -6,6 +6,8 @@
     "start": "node server.mjs",
     "serve": "node server.mjs --no-update",
     "update": "node update.mjs",
-    "demo": "DEMO=true node server.mjs"
+    "demo": "DEMO=true node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "validate": "node test/validate-round.mjs"
   }
 }

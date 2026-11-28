@@ -8,7 +8,7 @@ Kicktipp Viewer: Scraper (Node, ESM, ohne Dependencies) + Auswertungsseite für 
 - `npm run demo` – Seite mit erfundenen Beispieldaten (`demo/data.json`, neu erzeugen mit `node demo/generate.mjs`)
 - `docker compose up -d --build` – Container lokal (Konfiguration in `.env`, siehe `.env.example`)
 - Image: GitHub Action `.github/workflows/docker.yml` → `ghcr.io/knaufk/kicktipp-viewer` (`main`, Tags `v*`)
-- Es gibt keine Tests, keinen Linter und keinen Build.
+- `npm test` – synthetische Parser-/Wertungstests ohne Netzwerk; `npm run validate` – Echtdaten und frische Kicktipp-Tabelle prüfen (Torabzugsregel). Es gibt keinen Linter und keinen Build.
 
 ## Konventionen
 - Reines ESM (`.mjs`), nur Node-Builtins und globales `fetch`; keine npm-Pakete hinzufügen.
@@ -24,5 +24,6 @@ Kicktipp Viewer: Scraper (Node, ESM, ohne Dependencies) + Auswertungsseite für 
 - Spielende wird als Anstoß + 120 min geschätzt (`MATCH_MINUTES`); `auto-update.mjs` fragt höchstens 6 h danach nach.
 - `server.mjs` startet `auto-update.mjs` beim Start mit `--daily`, dann alle 15 min, und täglich ab `ODDS_HOUR` erneut mit `--daily`.
 - Quoten werden über `matchday|home|away` zugeordnet (Teamnamen müssen exakt passen). Quoten angepfiffener Spiele werden eingefroren – nicht überschreiben.
+- `export/parse.mjs` liest Bonusantworten, offizielle Bonusstände/anteilige Tagessiege je Spieltag und die Torabzugsregel. `public/model.mjs` berechnet die gemeinsame Wertung für Browser und Tests. Bonus nie in Spielstatistiken oder Tagessiege einrechnen; historische Bonusstände sind Kicktipp-Snapshots, keine rekonstruierten Vergabezeiten.
 - `data.json` und `odds.json` sind generierte Daten im Datenverzeichnis (`DATA_DIR`, lokal `data/`, im Container `/data`), nicht im Repo. Nicht von Hand editieren; `odds.json` lässt sich nicht neu erzeugen (Kicktipp zeigt alte Quoten nicht mehr).
 - Zugangsdaten nur über `KICKTIPP_EMAIL`/`KICKTIPP_PASSWORD`. Nie ins Repo, nie in Logs oder Ausgaben schreiben.
