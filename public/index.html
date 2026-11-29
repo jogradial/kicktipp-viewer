@@ -231,7 +231,7 @@ dialog.news::backdrop{background:rgba(8,20,14,.55);backdrop-filter:blur(2px)}
 
 <script src="vendor/chart.umd.min.js"></script>
 <script type="module">
-import { sign, category as cat, scoreTip, buildStandings } from './model.mjs';
+import { sign, category as cat, scoreTip, buildStandings, whatIf, CLASSIC } from './model.mjs';
 const $ = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
 // Tabelle, die mobil als gestapelte Einträge erscheint: Spaltenkopf wird zum Zellen-Label
 const stack = t => {
@@ -670,6 +670,63 @@ const views = {
     return card;
   },
 
+  'Was wäre wenn'() {
+    const root = $('div'), card = $('div', 'card', '<h2>Was wäre wenn?</h2>');
+    const { rank } = standings(), offRank = id => rank.get(id).at(-1);
+    const rules = [
+      ['official', D.scoring?.type === 'goal-deduction' ? `Offiziell (Torabzug, ${D.scoring.minimum}–${D.scoring.maximum} Punkte)` : 'Offizielle Wertung'],
+      ['classic', `Klassisch ${CLASSIC.exact}/${CLASSIC.diff}/${CLASSIC.tend}`],
+      ['tendency', 'Nur Tendenz (1 Punkt)'],
+      ['exact', 'Nur exakte Ergebnisse (1 Punkt)'],
+    ];
+    const last = Math.max(...days), half = Math.ceil(last / 2), lastPlayed = playedDays.at(-1);
+    const periods = [
+      ['all', 'Ganze Saison', 1, last],
+      ['first', `Hinrunde (1.–${half}.)`, 1, half],
+      ['second', `Rückrunde (${half + 1}.–${last}.)`, half + 1, last],
+      ['last5', 'Letzte 5 Spieltage', Math.max(1, lastPlayed - 4), lastPlayed],
+      ['custom', 'Eigener Zeitraum', null, null],
+    ];
+    const rule = $('select'), period = $('select'), from = $('select'), to = $('select');
+    rule.setAttribute('aria-label', 'Wertung'); period.setAttribute('aria-label', 'Zeitraum');
+    from.setAttribute('aria-label', 'Von Spieltag'); to.setAttribute('aria-label', 'Bis Spieltag');
+    rules.forEach(([v, l]) => rule.append(new Option(l, v)));
+    periods.forEach(([v, l, a]) => { const o = new Option(l, v); o.disabled = a != null && !playedDays.some(d => d >= a); period.append(o); });
+    playedDays.forEach(d => { from.append(new Option(`ab ${d}.`, d)); to.append(new Option(`bis ${d}.`, d)); });
+    from.value = playedDays[0]; to.value = lastPlayed;
+    const bonusBox = $('input'); bonusBox.type = 'checkbox'; bonusBox.checked = true;
+    const bonusLabel = $('label', null); bonusLabel.append(bonusBox, ' Bonus mitzählen');
+    const custom = $('span', 'row'); custom.style.margin = '0'; custom.append(from, to);
+    const bar = $('div', 'row'); bar.append(rule, period, custom, bonusLabel);
+    const out = $('div');
+    card.append(bar, out);
+    const w2 = v => v.toFixed(2).replace('.', ',');
+    const draw = () => {
+      const p = periods.find(x => x[0] === period.value);
+      custom.style.display = p[0] === 'custom' ? '' : 'none';
+      if (+from.value > +to.value) to.value = from.value;
+      const [a, b] = p[0] === 'custom' ? [+from.value, +to.value] : [p[2], p[3]];
+      const { days: inRange, rows } = whatIf(D, { rule: rule.value, bonus: bonusBox.checked, from: a, to: b });
+      rows.sort((x, y) => x.rank - y.rank || offRank(x.id) - offRank(y.id));     // Gleichstand: offizielle Reihenfolge
+      if (!inRange.length) return out.replaceChildren($('p', 'note', 'In diesem Zeitraum wurde noch kein Spieltag gespielt.'));
+      const t = $('table'), showBonus = bonusBox.checked && D.bonus?.questions.length;
+      const move = r => { const d = offRank(r.id) - r.rank; return d > 0 ? `<b class="pos-pos">▲ ${d}</b>` : d < 0 ? `<b class="pos-neg">▼ ${-d}</b>` : '–'; };
+      t.innerHTML = `<tr><th>#</th><th>Spieler</th><th title="Veränderung gegenüber der aktuellen offiziellen Tabelle">± Platz</th><th>Punkte</th>${showBonus ? '<th>Bonus</th><th>Gesamt</th>' : ''}<th title="Tagessiege unter dieser Wertung, entscheiden bei Punktgleichheit">Siege</th><th>Offiziell</th></tr>` +
+        rows.map((r, i) => `<tr><td>${i && rows[i - 1].rank === r.rank ? '' : r.rank + '.'}</td><td>${r.name}</td><td>${move(r)}</td><td>${r.points}</td>${showBonus ? `<td>${r.bonus}</td><td><b>${r.total}</b></td>` : ''}<td>${w2(r.wins)}</td><td>${offRank(r.id)}.</td></tr>`).join('');
+      const delta = rows.map(r => ({ r, d: offRank(r.id) - r.rank })).sort((x, y) => y.d - x.d);
+      const up = delta[0], down = delta.at(-1), n = id => byPlayer.get(id).name;
+      const open = D.matches.some(m => m.matchday === inRange.at(-1) && !m.result);
+      const span = (inRange.length === 1 ? `${inRange[0]}. Spieltag` : `${inRange[0]}.–${inRange.at(-1)}. Spieltag`) + (open ? ' (vorläufig)' : '');
+      const summary = up.d > 0 ? `Größter Gewinner: <b>${n(up.r.id)}</b> (${up.d} ${up.d === 1 ? 'Platz' : 'Plätze'} besser), größter Verlierer: <b>${n(down.r.id)}</b> (${-down.d} ${down.d === -1 ? 'Platz' : 'Plätze'} schlechter).` : 'Gleiche Reihenfolge wie in der offiziellen Tabelle.';
+      out.replaceChildren(stack(t),
+        $('p', 'note', `${span} · ${summary}`),
+        $('p', 'note', `Klassisch: ${CLASSIC.exact} Punkte exaktes Ergebnis, ${CLASSIC.diff} richtige Tordifferenz, ${CLASSIC.tend} richtige Tendenz (Remis mit falschem Ergebnis zählt als Tendenz). Tagessiege werden mit der gewählten Wertung neu bestimmt und entscheiden bei Punktgleichheit; geteilte Siege zählen anteilig, unfertige Spieltage nicht. Bonus = Bonuspunkte, die Kicktipp im Zeitraum gutgeschrieben hat. „± Platz“ und „Offiziell“ beziehen sich auf die aktuelle offizielle Tabelle.`));
+    };
+    [rule, period, from, to, bonusBox].forEach(e => e.onchange = draw);
+    draw();
+    root.append(card);
+    return root;
+  },
   'Spieltag'() {
     const root = $('div'), sel = $('select');
     days.forEach(d => sel.append(new Option(d + '. Spieltag', d)));

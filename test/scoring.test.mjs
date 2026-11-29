@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { category, scoreTip, buildStandings } from '../public/model.mjs';
+import { category, scoreTip, buildStandings, whatIf } from '../public/model.mjs';
 import { parseBonus, parseMatchday, parseScoring, parseStandings, text } from '../export/parse.mjs';
 import { parseOdds } from '../export/odds-parse.mjs';
 
@@ -84,4 +84,41 @@ test('Quoten: nur Buchmacher-Links, nicht Kicktipps eigene Info-Werte', () => {
     { matchday: 12, home: 'FC Bayern München', away: 'SC Paderborn 07', h: 1.21, d: 8.5, a: 10 },
     { matchday: 12, home: 'A', away: 'B', h: 2.1, d: 3.4, a: 3.25 }
   ]);
+});
+
+const whatIfData = {
+  players: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }],
+  matches: [
+    { id: 1, matchday: 1, result: [2, 1] }, { id: 2, matchday: 1, result: [0, 0] },
+    { id: 3, matchday: 2, result: [3, 0] }, { id: 4, matchday: 3, result: null }
+  ],
+  tips: [
+    // A: viele knappe Treffer, B: ein exakter Treffer, C: nichts
+    { player: 'a', match: 1, tip: [1, 0], points: 8 }, { player: 'a', match: 2, tip: [1, 1], points: 8 }, { player: 'a', match: 3, tip: [1, 0], points: 8 },
+    { player: 'b', match: 1, tip: [2, 1], points: 10 }, { player: 'b', match: 2, tip: [1, 2], points: 0 }, { player: 'b', match: 3, tip: [3, 0], points: 10 },
+    { player: 'c', match: 1, tip: [0, 1], points: 0 }, { player: 'c', match: 4, tip: [1, 1], points: null }
+  ],
+  standings: [
+    { matchday: 1, players: [{ player: 'a', bonus: 0 }, { player: 'b', bonus: 0 }, { player: 'c', bonus: 5 }] },
+    { matchday: 2, players: [{ player: 'a', bonus: 0 }, { player: 'b', bonus: 0 }, { player: 'c', bonus: 30 }] }
+  ]
+};
+const table = opts => Object.fromEntries(whatIf(whatIfData, opts).rows.map(r => [r.id, [r.total, r.rank]]));
+test('Was wäre wenn: Regeln, Zeitraum, Bonus und Tagessiege als Tiebreak', () => {
+  assert.deepEqual(table({}), { a: [24, 2], b: [20, 3], c: [30, 1] });
+  assert.deepEqual(table({ bonus: false }), { a: [24, 1], b: [20, 2], c: [0, 3] });
+  // Klassisch: A 3+2+2 = 7 (Remis ohne exaktes Ergebnis = Tendenz), B 4+0+4 = 8
+  assert.deepEqual(table({ rule: 'classic', bonus: false }), { a: [7, 2], b: [8, 1], c: [0, 3] });
+  // Gleichstand: A tippt 4:1 statt 1:0 (Tordifferenz, 3 Pkt) -> 8:8, je ein Tagessieg -> geteilter Platz 1
+  const tied = { ...whatIfData, tips: whatIfData.tips.map(t => t.player === 'a' && t.match === 3 ? { ...t, tip: [4, 1] } : t) };
+  const tiedRows = whatIf(tied, { rule: 'classic', bonus: false }).rows;
+  assert.deepEqual(tiedRows.map(r => [r.id, r.total, r.wins, r.rank]), [['a', 8, 1, 1], ['b', 8, 1, 1], ['c', 0, 0, 3]]);
+  // Tagessieg entscheidet: ohne Spieltag 2 hat A den einzigen Sieg
+  assert.deepEqual(whatIf(tied, { rule: 'tendency', bonus: false, to: 1 }).rows.map(r => [r.id, r.total, r.rank]), [['a', 2, 1], ['b', 1, 2], ['c', 0, 3]]);
+  assert.deepEqual(table({ rule: 'tendency', bonus: false }), { a: [3, 1], b: [2, 2], c: [0, 3] });
+  assert.deepEqual(table({ rule: 'exact', bonus: false }), { a: [0, 2], b: [2, 1], c: [0, 2] });
+  // Nur Spieltag 2: Bonus ist die Differenz der Snapshots (30 - 5)
+  assert.deepEqual(table({ from: 2, to: 2 }), { a: [8, 3], b: [10, 2], c: [25, 1] });
+  assert.deepEqual(whatIf(whatIfData, { from: 3 }).days, []);
+  assert.deepEqual(table({ from: 3 }), { a: [0, 1], b: [0, 1], c: [0, 1] });
 });

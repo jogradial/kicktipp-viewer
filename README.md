@@ -19,6 +19,8 @@ No database, no build step, no npm dependencies. The page itself is in German, j
 - **Verlauf**: standings and points over the season, per player
 - **News**: a generated "Tipp-Rundschau" for every matchday (also shown as a pop-up on each visit)
 - **Spieltagspunkte / Spieltag**: points per matchday, everybody's tips per match
+- **Was wäre wenn**: the table under other rules (classic 4/3/2, tendency only, exact results only), for any range of
+  matchdays, with or without bonus points, and how many places each player would gain or lose
 - **Bonus**: public bonus questions, answers, results and points, included in overall standings but not match statistics or matchday wins
 - **Statistik / Spielerprofil**: hit rates, favourite results, contrarian tips, points per team, …
 - **Awards**: from "Volltreffer-König" to "Durststrecke", with changes since the last matchday highlighted

@@ -44,3 +44,44 @@ export function buildStandings(data) {
   });
   return { per, cum, wins, rank, cmp, order, bonus, playedDays };
 }
+
+// Alternative Wertungen für „Was wäre wenn“: Punkte je Tipp aus Tipp, Ergebnis und offiziellem Tipp-Eintrag
+export const CLASSIC = { exact: 4, diff: 3, tend: 2, miss: 0 };
+export const WHAT_IF_RULES = {
+  official: (tip, result, t) => t.points ?? 0,
+  classic: (tip, result) => CLASSIC[category(tip, result)],
+  tendency: (tip, result) => category(tip, result) === 'miss' ? 0 : 1,
+  exact: (tip, result) => category(tip, result) === 'exact' ? 1 : 0,
+};
+// Tabelle für die Spieltage from..to unter einer Regel. Tagessiege (Tiebreak) werden mit derselben Regel
+// neu bestimmt; Bonus = von Kicktipp im Zeitraum gutgeschriebene Bonuspunkte (Differenz der Snapshots).
+export function whatIf(data, { rule = 'official', bonus = true, from = 1, to = Infinity } = {}) {
+  const points = WHAT_IF_RULES[rule];
+  const byMatch = new Map(data.matches.map(m => [m.id, m]));
+  const played = [...new Set(data.matches.filter(m => m.result).map(m => m.matchday))].sort((a, b) => a - b);
+  const days = played.filter(d => d >= from && d <= to);
+  const per = new Map(data.players.map(p => [p.id, days.map(() => 0)]));
+  for (const t of data.tips) {
+    const m = byMatch.get(t.match), i = days.indexOf(m?.matchday);
+    if (i >= 0 && m.result) per.get(t.player)[i] += points(t.tip, m.result, t);
+  }
+  const wins = new Map(data.players.map(p => [p.id, 0]));
+  days.forEach((day, i) => {
+    if (!data.matches.filter(m => m.matchday === day).every(m => m.result)) return;
+    const best = Math.max(...[...per.values()].map(a => a[i]));
+    const winners = data.players.filter(p => per.get(p.id)[i] === best);
+    if (best > 0) winners.forEach(p => wins.set(p.id, wins.get(p.id) + 1 / winners.length));
+  });
+  const snap = day => new Map((data.standings ?? []).find(s => s.matchday === day)?.players.map(p => [p.player, p.bonus ?? 0]) ?? []);
+  const end = snap(days.at(-1)), start = snap(played.filter(d => d < from).at(-1));
+  const rows = data.players.map(p => {
+    const pts = per.get(p.id).reduce((a, b) => a + b, 0);
+    const b = bonus && days.length ? (end.get(p.id) ?? 0) - (start.get(p.id) ?? 0) : 0;
+    return { id: p.id, name: p.name, per: per.get(p.id), points: pts, bonus: b, total: pts + b, wins: wins.get(p.id) };
+  });
+  // Rundungstoleranz bei anteiligen Siegen (z. B. 1/3 + 2/3)
+  const cmp = (a, b) => b.total - a.total || (Math.abs(b.wins - a.wins) > 1e-9 ? b.wins - a.wins : 0);
+  rows.sort(cmp);
+  rows.forEach(r => r.rank = 1 + rows.filter(q => cmp(q, r) < 0).length);
+  return { days, rows };
+}

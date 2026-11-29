@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DATA_FILE, USER_AGENT, pause } from '../export/config.mjs';
-import { buildStandings, scoreTip } from '../public/model.mjs';
+import { buildStandings, scoreTip, whatIf } from '../public/model.mjs';
 const data = JSON.parse(await readFile(DATA_FILE, 'utf8'));
 const sc = buildStandings(data), byMatch = new Map(data.matches.map(m => [m.id, m]));
 let checkedTips = 0, checkedRows = 0;
@@ -21,6 +21,12 @@ for (const [i, day] of sc.playedDays.entries()) {
     assert.equal(sc.cum.get(p.player)[i], p.total, `Gesamtpunkte stimmen nicht: ${day}`);
     assert.equal(sc.rank.get(p.player)[i], p.rank, `Rang stimmt nicht: ${day}`);
     checkedRows++;
+  }
+  // „Was wäre wenn“ mit offizieller Wertung muss Kicktipps Tabelle reproduzieren (Tagessiege selbst berechnet)
+  const alt = new Map(whatIf(data, { to: day }).rows.map(r => [r.id, r]));
+  for (const p of snapshot.players) {
+    assert.equal(alt.get(p.player).total, p.total, `Was-wäre-wenn-Punkte stimmen nicht: ${day}`);
+    assert.equal(alt.get(p.player).rank, p.rank, `Was-wäre-wenn-Rang stimmt nicht: ${day}`);
   }
 }
 const last = data.standings.find(s => s.matchday === sc.playedDays.at(-1));
