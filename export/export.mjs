@@ -39,10 +39,10 @@ if (/bonus=true/.test(first)) {
 out.scoring = parseScoring(await get(`${BASE}/spielregeln?tippsaisonId=${season}`), `${BASE}/spielregeln`);
 out.players = [...seen.values()];
 
-// Optional: Quoten aus odds.json (erzeugt von fetch-odds.mjs oder odds-snippet.js) anhand Spieltag + Teams zuordnen
+// Optional: Quoten aus odds.json (erzeugt von fetch-odds.mjs, odds-snippet.js oder import-odds-csv.mjs) anhand Spieltag + Teams zuordnen
 try {
   const odds = JSON.parse(await readFile(ODDS_FILE, 'utf8'));
-  const byKey = new Map(odds.map(o => [`${o.matchday}|${o.home}|${o.away}`, { h: o.h, d: o.d, a: o.a }]));
+  const byKey = new Map(odds.map(o => [`${o.matchday}|${o.home}|${o.away}`, { h: o.h, d: o.d, a: o.a, ...(o.source && { source: o.source }) }]));
   let hit = 0;
   for (const m of out.matches) {
     m.odds = byKey.get(`${m.matchday}|${m.home}|${m.away}`) ?? null;

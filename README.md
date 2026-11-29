@@ -134,6 +134,7 @@ configuration explicitly with `--env-file`; the npm scripts do not load `.env`.
 | `public/model.mjs` | Shared scoring and standings calculations for the page and tests |
 | `export/fetch-odds.mjs` | Logs in and scrapes the odds of all matchdays → `odds.json` |
 | `export/odds-snippet.js` | Alternative: paste into the browser console on the tip submission page to download `odds.json` |
+| `export/import-odds-csv.mjs` | Fills missing odds of played matches from a [football-data.co.uk](https://www.football-data.co.uk/germanym.php) CSV (bwin closing odds); never overwrites Kicktipp odds |
 | `demo/generate.mjs` | Generates the made-up demo data |
 
 Kicktipp is parsed with regular expressions on its HTML, so a redesign on their side will break the scraper. Kick-off

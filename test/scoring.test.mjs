@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { category, scoreTip, buildStandings, whatIf } from '../public/model.mjs';
 import { parseBonus, parseMatchday, parseScoring, parseStandings, text } from '../export/parse.mjs';
 import { parseOdds } from '../export/odds-parse.mjs';
+import { parseFootballData } from '../export/odds-csv.mjs';
 
 const scoring = { type: 'goal-deduction', maximum: 10, minimum: 4, deduction: 1 };
 test('Torabzug: exakt, Tendenz, Heim/Gast-Abweichung, Remis und Mindestpunkte', () => {
@@ -121,4 +122,14 @@ test('Was wäre wenn: Regeln, Zeitraum, Bonus und Tagessiege als Tiebreak', () =
   assert.deepEqual(table({ from: 2, to: 2 }), { a: [8, 3], b: [10, 2], c: [25, 1] });
   assert.deepEqual(whatIf(whatIfData, { from: 3 }).days, []);
   assert.deepEqual(table({ from: 3 }), { a: [0, 1], b: [0, 1], c: [0, 1] });
+});
+
+test('football-data.co.uk: bwin-Schlussquoten, Schnitt als Ersatz, unbekannte Teams', () => {
+  const head = 'Div,Date,HomeTeam,AwayTeam,FTHG,FTAG,BWH,BWD,BWA,BWCH,BWCD,BWCA,AvgCH,AvgCD,AvgCA';
+  const csv = `\uFEFF${head}\nD1,28/08/2026,Bayern Munich,Stuttgart,5,1,1.25,7.25,8.75,1.22,7.5,10,1.21,7.37,9.88\r\nD1,29/08/2026,M'gladbach,FC Koln,0,0,2,3.5,3.6,,,,2.1,3.4,3.5\nD1,29/08/2026,Mainz,Hamburg,1,1,2,3.5,3.6,,,,,,`;
+  assert.deepEqual(parseFootballData(csv), [
+    { home: 'FC Bayern München', away: 'VfB Stuttgart', goals: [5, 1], h: 1.22, d: 7.5, a: 10, kind: 'bwin-Schlussquote' },
+    { home: 'Bor. Mönchengladbach', away: '1. FC Köln', goals: [0, 0], h: 2.1, d: 3.4, a: 3.5, kind: 'Schnitt der Schlussquoten' }
+  ]);
+  assert.throws(() => parseFootballData(`${head}\nD1,1,Atlantis,Stuttgart,0,0,,,,2,3,4,,,`), /Atlantis/);
 });

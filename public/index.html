@@ -343,6 +343,14 @@ const pointsLabel = c => {
 const scoringNote = () => D.scoring?.type === 'goal-deduction'
   ? `Spielwertung: ${D.scoring.maximum} Punkte bei exaktem Ergebnis. Bei richtiger Tendenz: ${D.scoring.deduction} Punkt(e) Abzug je falsch getipptem Heim- oder Gasttor, mindestens ${D.scoring.minimum} Punkte. Falsche Tendenz: 0 Punkte.`
   : 'Die Spielpunkte werden direkt aus Kicktipp übernommen; Trefferkategorien beschreiben das Tippverhalten.';
+// Herkunft ergänzter Quoten (import-odds-csv.mjs), z. B. „Spieltage 1.–7.: football-data.co.uk (bwin-Schlussquote)“
+const oddsSourceNote = () => {
+  const ext = D.matches.filter(m => m.odds?.source);
+  if (!ext.length) return '';
+  const ds = [...new Set(ext.map(m => m.matchday))].sort((a, b) => a - b);
+  const span = ds.length > 1 && ds.at(-1) - ds[0] === ds.length - 1 ? `${ds[0]}.–${ds.at(-1)}.` : ds.map(d => d + '.').join(', ');
+  return ` Quoten der Spieltage ${span}: ${[...new Set(ext.map(m => m.odds.source))].join(', ')}, weil Kicktipp für ältere Spieltage keine Quoten mehr zeigt; alle anderen: Einblendung auf der Kicktipp-Tippabgabe.`;
+};
 // Quotenbot als Referenz (kein Spieler, zählt nirgends mit): tippt den Favoriten mit 2:1, 1:1 bzw. 1:2
 const BOT = 'Quotenbot';
 function quotenbot() {
@@ -666,7 +674,7 @@ const views = {
     if (!botDone) addBot();
     card.append(t);
     card.append($('p', 'note', 'Gesamt = Spielpunkte + Bonus. Geteilte Tagessiege zählen anteilig (z. B. 0,50 bei zwei Siegern). Bonus zählt nicht als Tagessieg.'));
-    if (hasOdds) card.append($('p', 'note', `${BOT} (Referenz, zählt nicht zur Wertung): tippt immer den Quotenfavoriten – Heimsieg 2:1, Remis 1:1, Auswärtssieg 1:2. Spiele ohne Quote tippt er nicht.`));
+    if (hasOdds) card.append($('p', 'note', `${BOT} (Referenz, zählt nicht zur Wertung): tippt immer den Quotenfavoriten – Heimsieg 2:1, Remis 1:1, Auswärtssieg 1:2. Spiele ohne Quote tippt er nicht.` + oddsSourceNote()));
     return card;
   },
 
@@ -1162,7 +1170,7 @@ const views = {
         const isBot = r === bot, i = stats.indexOf(r);
         return `<tr${isBot ? ' class="bot" title="Setzt immer auf den Quotenfavoriten"' : ''}><td>${isBot ? '' : i + 1 + '.'}</td><td>${r.p.name}</td><td>${r.n}</td><td>${r.hits} (${Math.round(r.hits / r.n * 100)} %)</td><td>${r.n},00 €</td><td><b class="${r.profit >= 0 ? 'pos-pos' : 'pos-neg'}">${eur(r.profit)}</b></td><td>${(r.profit / r.n * 100).toFixed(1).replace('.', ',')} %</td><td>${isBot ? '–' : ptsRank.get(r.p.id) + '.'}</td></tr>`;
       }).join('');
-    rcard.append(t, $('p', 'note', `Annahme: 1 € auf die Tendenz (Heim/Remis/Gast) jedes Tipps; ${played.length} gespielte Spiele mit Quoten. Nur Spiele, bei denen der Spieler getippt hat. ${BOT} (Referenz): setzt immer auf den Quotenfavoriten. Quoten sind der Stand zum Zeitpunkt des Abrufs und können vom Stand bei Anpfiff abweichen.`));
+    rcard.append(t, $('p', 'note', `Annahme: 1 € auf die Tendenz (Heim/Remis/Gast) jedes Tipps; ${played.length} gespielte Spiele mit Quoten. Nur Spiele, bei denen der Spieler getippt hat. ${BOT} (Referenz): setzt immer auf den Quotenfavoriten. Quoten sind der Stand zum Zeitpunkt des Abrufs und können vom Stand bei Anpfiff abweichen.` + oddsSourceNote()));
     root.append(rcard);
     return root;
   },
@@ -1195,7 +1203,7 @@ const views = {
       mt.replaceChildren(t);
     };
     sel.onchange = drawMatches; drawMatches();
-    mcard.append(bar, mt, $('p', 'note', 'Buchmacher-Wahrscheinlichkeiten ohne Marge (Kehrwerte normiert). Quoten: Wettanbieter-Einblendung auf der Tippabgabe.'));
+    mcard.append(bar, mt, $('p', 'note', 'Buchmacher-Wahrscheinlichkeiten ohne Marge (Kehrwerte normiert). Quoten: Wettanbieter-Einblendung auf der Tippabgabe.' + oddsSourceNote()));
 
     // Spieler: Mut zum Außenseiter
     const rows = D.players.map(p => {
