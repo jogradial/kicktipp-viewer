@@ -13,7 +13,7 @@ ENV_NAME=${ENV_NAME:-cae-kicktipp}
 APP=${APP:-kicktipp}
 SHARE=kicktipp-data
 IMAGE=${IMAGE:-ghcr.io/$(echo "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]'):main}
-BASIC_AUTH_USER=${BASIC_AUTH_USER:-kicktipp}
+BASIC_AUTH_USER=${BASIC_AUTH_USER:-}
 PASSWORD_FILE=${PASSWORD_FILE:-$HOME/.kicktipp-viewer-site-password}
 
 az config set extension.use_dynamic_install=yes_without_prompt -o none 2>/dev/null
@@ -42,8 +42,21 @@ az containerapp env storage set -n "$ENV_NAME" -g "$RG" --storage-name kicktippd
 unset KEY
 ENV_ID=$(az containerapp env show -n "$ENV_NAME" -g "$RG" --query id -o tsv)
 
-if [ ! -s "$PASSWORD_FILE" ]; then
-  (umask 077; openssl rand -base64 18 | tr -d '/+=' > "$PASSWORD_FILE")
+# Passwortschutz nur auf Wunsch: BASIC_AUTH_USER setzen, dann wird ein Passwort erzeugt und als Secret hinterlegt.
+AUTH_SECRETS="    secrets: []"
+AUTH_ENV=""
+if [ -n "$BASIC_AUTH_USER" ]; then
+  if [ ! -s "$PASSWORD_FILE" ]; then
+    (umask 077; openssl rand -base64 18 | tr -d '/+=' > "$PASSWORD_FILE")
+  fi
+  AUTH_SECRETS="    secrets:
+      - name: basic-auth-password
+        value: $(cat "$PASSWORD_FILE")"
+  AUTH_ENV="
+          - name: BASIC_AUTH_USER
+            value: $BASIC_AUTH_USER
+          - name: BASIC_AUTH_PASSWORD
+            secretRef: basic-auth-password"
 fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CURRENT_IMAGE=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
@@ -58,9 +71,7 @@ properties:
       targetPort: 8080
       transport: auto
       allowInsecure: false
-    secrets:
-      - name: basic-auth-password
-        value: $(cat "$PASSWORD_FILE")
+$AUTH_SECRETS
   template:
     containers:
       - name: kicktipp
@@ -72,11 +83,7 @@ properties:
           - name: KICKTIPP_SLUG
             value: $KICKTIPP_SLUG
           - name: DATA_DIR
-            value: /data
-          - name: BASIC_AUTH_USER
-            value: $BASIC_AUTH_USER
-          - name: BASIC_AUTH_PASSWORD
-            secretRef: basic-auth-password
+            value: /data$AUTH_ENV
         volumeMounts:
           - volumeName: data
             mountPath: /data
@@ -132,5 +139,5 @@ gh variable set AZURE_CONTAINERAPP -R "$GITHUB_REPO" -b "$APP"
 
 echo
 echo "Fertig: https://$FQDN"
-echo "Login: $BASIC_AUTH_USER, Passwort in $PASSWORD_FILE"
+if [ -n "$BASIC_AUTH_USER" ]; then echo "Login: $BASIC_AUTH_USER, Passwort in $PASSWORD_FILE"; else echo "Ohne Passwortschutz (BASIC_AUTH_USER setzen, um ihn einzuschalten)"; fi
 echo "Eigene Domain: CNAME <sub>.<domain> -> $FQDN, dann infra/azure-domain.sh"

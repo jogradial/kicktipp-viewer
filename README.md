@@ -76,7 +76,7 @@ Logs go to stdout (`docker logs kicktipp`). Health check: `GET /healthz`.
 ### Azure Container Apps (with CI/CD)
 
 `infra/azure-setup.sh` creates a cost-optimized setup (one 0.25 vCPU / 0.5 GiB replica, no Log Analytics, a 1 GiB
-Azure Files share for `/data`, Basic Auth) and connects GitHub Actions via OIDC. After that, every push to `main` runs
+Azure Files share for `/data`, optional Basic Auth) and connects GitHub Actions via OIDC. After that, every push to `main` runs
 the tests, publishes `ghcr.io/<owner>/kicktipp-viewer:sha-<commit>` and rolls it out. Make the GHCR package public (or
 add registry credentials to the app) so Azure can pull it. `infra/azure-domain.sh` adds a custom domain with a free
 managed certificate.
@@ -89,9 +89,12 @@ DOMAIN=tipps.example.de infra/azure-domain.sh --bind   # after DNS is set
 
 ### Exposing it to the internet
 
-The page shows your league members' names and tips. If it's reachable from the internet, protect it: either set
+The page shows your league members' names and tips. That is the same data a public Kicktipp round already shows, but
+on your own domain it is easier to find and you are responsible for publishing it. To protect it, either set
 `BASIC_AUTH_USER`/`BASIC_AUTH_PASSWORD` (and put a TLS-terminating reverse proxy in front), or let the reverse proxy
-handle authentication. The Kicktipp password is stored in the container's environment, so don't reuse it anywhere else.
+handle authentication. `infra/azure-setup.sh` creates the app without a password unless `BASIC_AUTH_USER` is set; then
+it generates a password into `~/.kicktipp-viewer-site-password`. The Kicktipp password is stored in the container's
+environment, so don't reuse it anywhere else.
 
 ## Development
 
