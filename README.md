@@ -55,14 +55,15 @@ docker run -d --name kicktipp -p 8080:8080 -v kicktipp-data:/data \
 |---|---|---|
 | `KICKTIPP_SLUG` | yes | Your league, from the URL `https://www.kicktipp.de/<slug>/` |
 | `KICKTIPP_EMAIL`, `KICKTIPP_PASSWORD` | no | Login of a league member, only needed for the betting odds |
+| `KICKTIPP_LOGIN_HOST` | no | Kicktipp site the account belongs to, e.g. `www.kicktipp.co.uk` (default `www.kicktipp.de`) |
 | `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` | no | Password-protect the page (empty = no protection) |
 | `PORT` | no | Port inside the container (default `8080`) |
 | `HOST` | no | Bind address (default `0.0.0.0`); use `127.0.0.1` for local Node runs, not inside Docker |
 | `ODDS_HOUR` | no | Hour (Berlin time) of the daily full update (default `6`) |
 | `DEMO` | no | `true` serves the demo data instead of your league |
 
-Data is stored in the volume `/data` (`data.json`, `odds.json`). Keep the volume: Kicktipp doesn't show odds for past
-matchdays, so `odds.json` can't be fetched again.
+Data is stored in the volume `/data` (`data.json`, `odds.json`). Keep the volume: Kicktipp shows bookmaker odds only for the
+last and next few matchdays, so older odds can't be fetched again.
 
 ### Updates
 
@@ -79,7 +80,9 @@ Logs go to stdout (`docker logs kicktipp`). Health check: `GET /healthz`.
 Azure Files share for `/data`, optional Basic Auth) and connects GitHub Actions via OIDC. After that, every push to `main` runs
 the tests, publishes `ghcr.io/<owner>/kicktipp-viewer:sha-<commit>` and rolls it out. Make the GHCR package public (or
 add registry credentials to the app) so Azure can pull it. `infra/azure-domain.sh` adds a custom domain with a free
-managed certificate.
+managed certificate. For odds, put the Kicktipp login in `~/.kicktipp-login` (line 1 e-mail, line 2 password,
+`chmod 600`) or set `KICKTIPP_EMAIL`/`KICKTIPP_PASSWORD` (plus `KICKTIPP_LOGIN_HOST` if needed); the script stores them as
+Container Apps secrets.
 
 ```bash
 KICKTIPP_SLUG=my-league GITHUB_REPO=me/kicktipp-viewer infra/azure-setup.sh

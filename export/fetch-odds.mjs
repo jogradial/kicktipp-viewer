@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import { parseOdds } from './odds-parse.mjs';
 import { kickoffDate } from './time.mjs';
-import { DATA_DIR, DATA_FILE, ODDS_FILE, USER_AGENT, pause, slug } from './config.mjs';
+import { DATA_DIR, DATA_FILE, LOGIN_HOST, ODDS_FILE, USER_AGENT, pause, slug } from './config.mjs';
 
 const SLUG = slug();
 const BASE = `https://www.kicktipp.de/${SLUG}`;
@@ -32,13 +32,13 @@ const get = async url => {
   return res;
 };
 
-const login = await fetch(`${BASE}/profil/loginaction`, {
+const login = await fetch(`https://${LOGIN_HOST}/${SLUG}/profil/loginaction`, {
   method: 'POST', redirect: 'manual',
   headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookie(), 'user-agent': USER_AGENT },
   body: new URLSearchParams({ kennung: email, passwort: password }),
 });
 store(login);
-if (!jar.size || (login.headers.get('location') ?? '').includes('login')) throw new Error('Login fehlgeschlagen (E-Mail/Passwort prüfen)');
+if (!jar.size || (login.headers.get('location') ?? '').includes('login')) throw new Error(`Login bei ${LOGIN_HOST} fehlgeschlagen (E-Mail/Passwort prüfen, ggf. KICKTIPP_LOGIN_HOST setzen)`);
 
 const first = await get(`${BASE}/tippabgabe`);
 if (first.status >= 300) throw new Error(`Nicht eingeloggt (Weiterleitung nach ${first.headers.get('location')})`);
@@ -55,7 +55,7 @@ for (let d = 1; d <= days; d++) {
   process.stderr.write(`Spieltag ${d}/${days}: ${odds.length} Quoten\n`);
 }
 // Quoten bereits angepfiffener Spiele einfrieren: der zuletzt gespeicherte Vor-Anpfiff-Stand bleibt erhalten.
-// Kicktipp zeigt auf vergangenen Spieltagen keine Quoten mehr, daher alte Einträge immer übernehmen.
+// Kicktipp zeigt Buchmacherquoten nur für die letzten und nächsten Spieltage, daher alte Einträge immer übernehmen.
 const readJson = async (file, fallback) => {
   try { return JSON.parse(await readFile(file, 'utf8')); }
   catch (e) { if (e.code === 'ENOENT') return fallback; throw e; }

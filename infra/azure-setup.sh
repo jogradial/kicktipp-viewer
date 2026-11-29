@@ -15,6 +15,8 @@ SHARE=kicktipp-data
 IMAGE=${IMAGE:-ghcr.io/$(echo "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]'):main}
 BASIC_AUTH_USER=${BASIC_AUTH_USER:-}
 PASSWORD_FILE=${PASSWORD_FILE:-$HOME/.kicktipp-viewer-site-password}
+KICKTIPP_LOGIN_FILE=${KICKTIPP_LOGIN_FILE:-$HOME/.kicktipp-login}
+KICKTIPP_LOGIN_HOST=${KICKTIPP_LOGIN_HOST:-}
 
 az config set extension.use_dynamic_install=yes_without_prompt -o none 2>/dev/null
 SUB=$(az account show --query id -o tsv)
@@ -42,22 +44,42 @@ az containerapp env storage set -n "$ENV_NAME" -g "$RG" --storage-name kicktippd
 unset KEY
 ENV_ID=$(az containerapp env show -n "$ENV_NAME" -g "$RG" --query id -o tsv)
 
-# Passwortschutz nur auf Wunsch: BASIC_AUTH_USER setzen, dann wird ein Passwort erzeugt und als Secret hinterlegt.
-AUTH_SECRETS="    secrets: []"
-AUTH_ENV=""
+# Secrets und Umgebungsvariablen, die nur auf Wunsch gesetzt werden
+SECRETS=""
+EXTRA_ENV=""
+yq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }   # YAML-String in einfachen Anführungszeichen
+add_secret() {   # add_secret <secret-name> <ENV_NAME> <Wert>
+  SECRETS="$SECRETS
+      - name: $1
+        value: $(yq "$3")"
+  EXTRA_ENV="$EXTRA_ENV
+          - name: $2
+            secretRef: $1"
+}
+# Passwortschutz: BASIC_AUTH_USER setzen, dann wird ein Passwort erzeugt und als Secret hinterlegt.
 if [ -n "$BASIC_AUTH_USER" ]; then
   if [ ! -s "$PASSWORD_FILE" ]; then
     (umask 077; openssl rand -base64 18 | tr -d '/+=' > "$PASSWORD_FILE")
   fi
-  AUTH_SECRETS="    secrets:
-      - name: basic-auth-password
-        value: $(cat "$PASSWORD_FILE")"
-  AUTH_ENV="
+  EXTRA_ENV="$EXTRA_ENV
           - name: BASIC_AUTH_USER
-            value: $BASIC_AUTH_USER
-          - name: BASIC_AUTH_PASSWORD
-            secretRef: basic-auth-password"
+            value: $(yq "$BASIC_AUTH_USER")"
+  add_secret basic-auth-password BASIC_AUTH_PASSWORD "$(cat "$PASSWORD_FILE")"
 fi
+# Kicktipp-Login für die Quoten: KICKTIPP_EMAIL/KICKTIPP_PASSWORD oder Datei (Zeile 1 E-Mail, Zeile 2 Passwort)
+if [ -z "${KICKTIPP_EMAIL:-}" ] && [ -s "$KICKTIPP_LOGIN_FILE" ]; then
+  KICKTIPP_EMAIL=$(sed -n 1p "$KICKTIPP_LOGIN_FILE"); KICKTIPP_PASSWORD=$(sed -n 2p "$KICKTIPP_LOGIN_FILE")
+fi
+if [ -n "${KICKTIPP_EMAIL:-}" ] && [ -n "${KICKTIPP_PASSWORD:-}" ]; then
+  add_secret kicktipp-email KICKTIPP_EMAIL "$KICKTIPP_EMAIL"
+  add_secret kicktipp-password KICKTIPP_PASSWORD "$KICKTIPP_PASSWORD"
+  if [ -n "$KICKTIPP_LOGIN_HOST" ]; then
+    EXTRA_ENV="$EXTRA_ENV
+          - name: KICKTIPP_LOGIN_HOST
+            value: $(yq "$KICKTIPP_LOGIN_HOST")"
+  fi
+fi
+if [ -n "$SECRETS" ]; then SECRETS="    secrets:$SECRETS"; else SECRETS="    secrets: []"; fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CURRENT_IMAGE=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
 (umask 077; cat > "$TMP/app.yaml" <<YAML
@@ -71,7 +93,7 @@ properties:
       targetPort: 8080
       transport: auto
       allowInsecure: false
-$AUTH_SECRETS
+$SECRETS
   template:
     containers:
       - name: kicktipp
@@ -83,7 +105,7 @@ $AUTH_SECRETS
           - name: KICKTIPP_SLUG
             value: $KICKTIPP_SLUG
           - name: DATA_DIR
-            value: /data$AUTH_ENV
+            value: /data$EXTRA_ENV
         volumeMounts:
           - volumeName: data
             mountPath: /data
@@ -140,4 +162,5 @@ gh variable set AZURE_CONTAINERAPP -R "$GITHUB_REPO" -b "$APP"
 echo
 echo "Fertig: https://$FQDN"
 if [ -n "$BASIC_AUTH_USER" ]; then echo "Login: $BASIC_AUTH_USER, Passwort in $PASSWORD_FILE"; else echo "Ohne Passwortschutz (BASIC_AUTH_USER setzen, um ihn einzuschalten)"; fi
+if [ -n "${KICKTIPP_EMAIL:-}" ]; then echo "Quoten: Kicktipp-Login als Secret hinterlegt"; else echo "Ohne Quoten (Kicktipp-Login in $KICKTIPP_LOGIN_FILE ablegen)"; fi
 echo "Eigene Domain: CNAME <sub>.<domain> -> $FQDN, dann infra/azure-domain.sh"

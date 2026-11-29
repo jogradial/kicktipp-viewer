@@ -18,6 +18,8 @@ export function slug() {
 }
 
 export const hasLogin = () => Boolean(process.env.KICKTIPP_EMAIL && process.env.KICKTIPP_PASSWORD);
+// Konten von kicktipp.co.uk & Co. melden sich nur dort an; die Sitzung gilt auch auf kicktipp.de (deutsche Teamnamen)
+export const LOGIN_HOST = process.env.KICKTIPP_LOGIN_HOST || 'www.kicktipp.de';
 
 // Höflich zu Kicktipp: erkennbarer User-Agent und kurze Pause vor jeder Anfrage
 export const USER_AGENT = 'kicktipp-viewer (+https://github.com/knaufk/kicktipp-viewer)';

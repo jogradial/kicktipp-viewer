@@ -3,7 +3,8 @@
 (async () => {
   const parseOdds = (doc, matchday) => [...doc.querySelectorAll('#tippabgabeSpiele tbody tr')].flatMap(tr => {
     const tds = tr.querySelectorAll('td');
-    const q = cls => parseFloat(tr.querySelector(`.quote${cls} .quote-text`)?.textContent);
+    // Nur Buchmacher-Links (<a>); sonst zeigt Kicktipp eigene Info-Werte als <span>
+    const q = cls => parseFloat(tr.querySelector(`a.quote${cls} .quote-text, a.quote-${cls} .quote-text`)?.textContent);
     const [h, d, a] = [q('heim'), q('remis'), q('gast')];
     if (tds.length < 3 || [h, d, a].some(Number.isNaN)) return [];
     return [{ matchday, home: tds[1].textContent.trim(), away: tds[2].textContent.trim(), h, d, a }];

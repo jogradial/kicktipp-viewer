@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { category, scoreTip, buildStandings } from '../public/model.mjs';
 import { parseBonus, parseMatchday, parseScoring, parseStandings, text } from '../export/parse.mjs';
+import { parseOdds } from '../export/odds-parse.mjs';
 
 const scoring = { type: 'goal-deduction', maximum: 10, minimum: 4, deduction: 1 };
 test('Torabzug: exakt, Tendenz, Heim/Gast-Abweichung, Remis und Mindestpunkte', () => {
@@ -74,4 +75,13 @@ test('Legacy-Demo ohne Bonus oder Regelmetadaten bleibt kompatibel', async () =>
     assert.equal(s.cum.get(p.id).at(-1), d.tips.filter(t => t.player === p.id).reduce((a, t) => a + (t.points ?? 0), 0));
     assert.equal(s.bonus.get(p.id), 0);
   }
+});
+
+const oddsRow = (home, away, h, d, a, tag = 'a', cls = q => `quote quote-${q}`) => `<tr><td class="nw kicktipp-time">04.12.26 20:30</td><td class="nw">${home}</td><td class="nw">${away}</td><td></td><td class="nw quoten"><div class="tippabgabe-quoten">${[['heim', h], ['remis', d], ['gast', a]].map(([q, v]) => `<${tag} class="${cls(q)}"${tag === 'a' ? ' href="https://sports.bwin.de/x?a=1&amp;b=2" target="_blank"' : ''}><span class="quote-label">1</span><span class="quote-text">${v}</span></${tag}>`).join('')}</div></td></tr>`;
+test('Quoten: nur Buchmacher-Links, nicht Kicktipps eigene Info-Werte', () => {
+  const html = `<table id="tippabgabeSpiele"><tr><th>Termin</th></tr>${oddsRow('FC Bayern München', 'SC Paderborn 07', '1.21', '8.50', '10')}${oddsRow('Werder Bremen', 'Bor. Mönchengladbach', '1,13', '17,3', '16,7', 'span')}${oddsRow('A', 'B', '2.10', '3.40', '3.25', 'a', q => `quote quote${q}`)}${oddsRow('C', 'D', '-', '-', '-')}</table>`;
+  assert.deepEqual(parseOdds(html, 12), [
+    { matchday: 12, home: 'FC Bayern München', away: 'SC Paderborn 07', h: 1.21, d: 8.5, a: 10 },
+    { matchday: 12, home: 'A', away: 'B', h: 2.1, d: 3.4, a: 3.25 }
+  ]);
 });
